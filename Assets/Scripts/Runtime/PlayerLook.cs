@@ -51,6 +51,14 @@ namespace SensFinder
             Apply();
         }
 
+        /// <summary>Face straight ahead (the marker pole / centre of the play area).</summary>
+        public void ResetView()
+        {
+            Yaw = 0;
+            Pitch = 0;
+            Apply();
+        }
+
         void Update()
         {
 #if ENABLE_INPUT_SYSTEM

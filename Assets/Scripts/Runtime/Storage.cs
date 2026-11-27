@@ -13,6 +13,10 @@ namespace SensFinder
         public float GameSens = 1.0f;
         public bool Quick;
         public double LastCm360;
+        /// <summary>0 = cross, 1 = dot.</summary>
+        public int CrosshairStyle;
+        /// <summary>Dot diameter in pixels at 1080p.</summary>
+        public float DotSize = 4f;
     }
 
     [Serializable]

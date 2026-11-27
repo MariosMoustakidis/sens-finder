@@ -150,42 +150,67 @@ namespace SensFinder.Core
         readonly double radius;
         readonly double timeout;
         readonly bool mostlyHorizontal;
-        public double PitchLimit = 25.0;
+        readonly SpawnArea area;
 
         public TargetDrill(DrillKind kind, string name, int trials, int warmup, double cm360, int seed,
-            double[] distances, double radius, double timeout, bool mostlyHorizontal)
+            double[] distances, double radius, double timeout, bool mostlyHorizontal, SpawnArea area)
             : base(kind, name, trials, warmup, cm360, seed)
         {
             this.distances = distances;
             this.radius = radius;
             this.timeout = timeout;
             this.mostlyHorizontal = mostlyHorizontal;
+            this.area = area;
         }
 
+        /// <summary>
+        /// Picks a distance bucket, then a direction that keeps the target inside the play area and on
+        /// screen from where the crosshair is now. Tries other buckets if one can't fit from here.
+        /// </summary>
         protected override void OnSpawn(double time, Vec2d crosshair)
         {
-            double nominal = distances[Rng.Next(distances.Length)];
-            double d = nominal * Uniform(0.95, 1.05);
-            Vec2d off;
+            for (int pick = 0; pick < 8; pick++)
+            {
+                double nominal = distances[Rng.Next(distances.Length)];
+                for (int attempt = 0; attempt < 40; attempt++)
+                {
+                    var cand = crosshair + RandomOffset(nominal * Uniform(0.95, 1.05));
+                    if (!area.Contains(cand) || !area.InView(crosshair, cand)) continue;
+                    Place(cand, nominal);
+                    return;
+                }
+            }
+
+            // Crosshair has wandered out of the play area: put the target somewhere in the area.
+            var pos = new Vec2d(area.CenterYaw + Uniform(-area.HalfWidth, area.HalfWidth), Uniform(area.MinPitch, area.MaxPitch));
+            Place(pos, NearestBucket((pos - crosshair).Length));
+        }
+
+        Vec2d RandomOffset(double d)
+        {
             if (mostlyHorizontal)
             {
                 double side = Rng.Next(2) == 0 ? -1 : 1;
                 double phi = Uniform(-25, 25) * Math.PI / 180.0;
-                off = new Vec2d(side * d * Math.Cos(phi), d * Math.Sin(phi));
+                return new Vec2d(side * d * Math.Cos(phi), d * Math.Sin(phi));
             }
-            else
-            {
-                double theta = Uniform(0, 2 * Math.PI);
-                off = new Vec2d(d * Math.Cos(theta), d * Math.Sin(theta));
-            }
+            double theta = Uniform(0, 2 * Math.PI);
+            return new Vec2d(d * Math.Cos(theta), d * Math.Sin(theta));
+        }
 
-            var pos = crosshair + off;
-            if (Math.Abs(pos.Y) > PitchLimit) pos.Y = crosshair.Y - off.Y;
-            pos.Y = Stats.Clamp(pos.Y, -PitchLimit, PitchLimit);
-
+        void Place(Vec2d pos, double nominal)
+        {
             target.Position = pos;
             target.Radius = radius;
             Current.NominalDistance = nominal;
+        }
+
+        double NearestBucket(double d)
+        {
+            double best = distances[0];
+            foreach (double b in distances)
+                if (Math.Abs(b - d) < Math.Abs(best - d)) best = b;
+            return best;
         }
 
         protected override bool ShouldEndTrial(double elapsed, bool hitThisFrame)
@@ -206,6 +231,7 @@ namespace SensFinder.Core
         readonly double[] speeds;
         readonly double radius;
         readonly double duration;
+        readonly SpawnArea area;
         public double MinReverse = 0.35;
         public double MaxReverse = 1.1;
         public double MaxOffset = 35.0;
@@ -217,12 +243,13 @@ namespace SensFinder.Core
         double centerX;
 
         public TrackingDrill(string name, int trials, int warmup, double cm360, int seed,
-            double[] speeds, double radius, double duration)
+            double[] speeds, double radius, double duration, SpawnArea area)
             : base(DrillKind.Tracking, name, trials, warmup, cm360, seed)
         {
             this.speeds = speeds;
             this.radius = radius;
             this.duration = duration;
+            this.area = area;
             TailSeconds = 0;
             GapSeconds = 0.8;
         }
@@ -233,8 +260,11 @@ namespace SensFinder.Core
             dir = Rng.Next(2) == 0 ? -1 : 1;
             nextReverse = time + Uniform(MinReverse, MaxReverse);
             lastTime = time;
-            centerX = crosshair.X;
-            target.Position = crosshair;
+            // start on the crosshair if it's in the play area, otherwise at the area's centre
+            var start = area.Contains(crosshair) ? crosshair
+                : new Vec2d(area.CenterYaw, Stats.Clamp(crosshair.Y, area.MinPitch, area.MaxPitch));
+            centerX = start.X;
+            target.Position = start;
             target.Radius = radius;
             Current.Speed = speed;
             Current.NominalDistance = 0;
@@ -244,7 +274,9 @@ namespace SensFinder.Core
         {
             double dt = time - lastTime;
             lastTime = time;
-            bool atEdge = (target.Position.X - centerX) * dir > MaxOffset;
+            double ahead = target.Position.X + dir * speed * 0.05;
+            bool atEdge = (target.Position.X - centerX) * dir > MaxOffset
+                          || Math.Abs(ahead - area.CenterYaw) > area.HalfWidth;
             if (time >= nextReverse || atEdge)
             {
                 dir = -dir;
@@ -266,10 +298,61 @@ namespace SensFinder.Core
         Standard
     }
 
+    /// <summary>
+    /// Where targets may appear: a box in front of the player (yaw 0 faces the marker pole), and never
+    /// further from the crosshair than what's on screen, since in-game you only flick to enemies you can see.
+    /// </summary>
+    public struct SpawnArea
+    {
+        public double CenterYaw;
+        public double HalfWidth;
+        public double MinPitch;
+        public double MaxPitch;
+        /// <summary>How far from the crosshair a target can be and still be on screen (minus a margin).</summary>
+        public double ViewHalfX;
+        public double ViewHalfY;
+
+        public bool Contains(Vec2d p)
+        {
+            return Math.Abs(p.X - CenterYaw) <= HalfWidth && p.Y >= MinPitch && p.Y <= MaxPitch;
+        }
+
+        public bool InView(Vec2d from, Vec2d p)
+        {
+            return Math.Abs(p.X - from.X) <= ViewHalfX && Math.Abs(p.Y - from.Y) <= ViewHalfY;
+        }
+
+        /// <summary>Area for a camera with this horizontal/vertical FOV.</summary>
+        public static SpawnArea ForView(double hFovDeg, double vFovDeg)
+        {
+            const double margin = 4.0;
+            double hx = hFovDeg / 2 - margin;
+            double hy = vFovDeg / 2 - margin;
+            return new SpawnArea
+            {
+                CenterYaw = 0,
+                HalfWidth = Math.Min(48.0, hx),
+                MinPitch = -10,
+                MaxPitch = 15,
+                ViewHalfX = hx,
+                ViewHalfY = hy,
+            };
+        }
+
+        /// <summary>CS2 at 16:9: 106.26 x 73.74 degrees.</summary>
+        public static SpawnArea Default
+        {
+            get { return ForView(106.26, 73.74); }
+        }
+    }
+
     /// <summary>The drill line-ups for a bias round and for one comparison block.</summary>
     public static class DrillPlans
     {
-        public static readonly double[] FlickDistances = { 5, 10, 20, 35, 55, 80 };
+        /// <summary>Longest is 45 degrees: the furthest an on-screen target can be from the crosshair in CS2/Valorant at 16:9.</summary>
+        public static readonly double[] FlickDistances = { 5, 10, 18, 27, 36, 45 };
+        /// <summary>Flicks at or beyond this count as "long" in the diagnostics.</summary>
+        public const double LongFlick = 27;
         public static readonly double[] MicroDistances = { 1, 2, 3, 4.5, 6 };
         public static readonly double[] TrackingSpeeds = { 15, 30, 45 };
 
@@ -277,34 +360,34 @@ namespace SensFinder.Core
         public const double MicroRadius = 0.45; // roughly a head at mid range
         public const double TrackingRadius = 1.2;
 
-        public static List<Func<DrillBase>> BiasRound(double cm360, int seed, SessionLength length)
+        public static List<Func<DrillBase>> BiasRound(double cm360, int seed, SessionLength length, SpawnArea area)
         {
             bool quick = length == SessionLength.Quick;
-            return Build(cm360, seed,
+            return Build(cm360, seed, area,
                 quick ? 22 : 34, quick ? 3 : 4,
                 quick ? 15 : 23, quick ? 2 : 3,
                 quick ? 3 : 4);
         }
 
-        public static List<Func<DrillBase>> Block(double cm360, int seed, SessionLength length)
+        public static List<Func<DrillBase>> Block(double cm360, int seed, SessionLength length, SpawnArea area)
         {
             bool quick = length == SessionLength.Quick;
-            return Build(cm360, seed,
+            return Build(cm360, seed, area,
                 quick ? 10 : 14, quick ? 2 : 3,
                 quick ? 7 : 10, 2,
                 quick ? 1 : 2);
         }
 
-        static List<Func<DrillBase>> Build(double cm360, int seed, int flicks, int flickWarm, int micros, int microWarm, int tracks)
+        static List<Func<DrillBase>> Build(double cm360, int seed, SpawnArea area, int flicks, int flickWarm, int micros, int microWarm, int tracks)
         {
             return new List<Func<DrillBase>>
             {
                 () => new TargetDrill(DrillKind.Flick, "Flicks", flicks, flickWarm, cm360, seed,
-                    FlickDistances, FlickRadius, 3.0, true),
+                    FlickDistances, FlickRadius, 3.0, true, area),
                 () => new TargetDrill(DrillKind.Micro, "Micro-adjustments", micros, microWarm, cm360, seed + 1,
-                    MicroDistances, MicroRadius, 2.5, false),
+                    MicroDistances, MicroRadius, 2.5, false, area),
                 () => new TrackingDrill("Tracking", tracks, 0, cm360, seed + 2,
-                    TrackingSpeeds, TrackingRadius, 6.0),
+                    TrackingSpeeds, TrackingRadius, 6.0, area),
             };
         }
     }

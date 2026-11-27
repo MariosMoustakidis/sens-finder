@@ -8,7 +8,7 @@ namespace SensFinder
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Init()
         {
-            if (Object.FindFirstObjectByType<App>() != null) return;
+            if (Object.FindAnyObjectByType<App>() != null) return;
             var go = new GameObject("SensFinder");
             go.AddComponent<App>();
         }

@@ -153,10 +153,10 @@ namespace SensFinder.Core
             var flick = rep.Flick;
             var micro = rep.Micro;
 
-            var longValues = rep.Results.Where(x => x.Valid && x.Trial.Kind == DrillKind.Flick && x.Trial.NominalDistance >= 35)
+            var longValues = rep.Results.Where(x => x.Valid && x.Trial.Kind == DrillKind.Flick && x.Trial.NominalDistance >= DrillPlans.LongFlick)
                 .Select(x => x.PrimaryRatio);
             var longS = Stats.Summarize(longValues);
-            var shortValues = rep.Results.Where(x => x.Valid && x.Trial.Kind == DrillKind.Flick && x.Trial.NominalDistance < 35)
+            var shortValues = rep.Results.Where(x => x.Valid && x.Trial.Kind == DrillKind.Flick && x.Trial.NominalDistance < DrillPlans.LongFlick)
                 .Select(x => x.PrimaryRatio);
             var shortS = Stats.Summarize(shortValues);
 

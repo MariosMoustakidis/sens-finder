@@ -7,6 +7,9 @@ namespace SensFinder
     public sealed class Arena
     {
         const float TargetDistance = 20f;
+        /// <summary>Assets/Resources/SensFinderLit.mat, created by the build script so the shader ships in builds.</summary>
+        public const string MaterialResource = "SensFinderLit";
+        static Material template;
         static readonly Color TargetColor = new Color(1f, 0.25f, 0.3f);
         static readonly Color TrackOnColor = new Color(0.3f, 1f, 0.45f);
 
@@ -17,6 +20,9 @@ namespace SensFinder
         public Arena(Transform cameraTransform)
         {
             cameraTf = cameraTransform;
+            template = Resources.Load<Material>(MaterialResource);
+            if (template == null)
+                Debug.LogWarning("SensFinder: Resources/" + MaterialResource + " missing; using default materials (pink in builds). Run SensFinder > Create Arena Material.");
             var root = new GameObject("Arena").transform;
             var grid = MakeGridTexture();
 
@@ -36,10 +42,11 @@ namespace SensFinder
             Object.Destroy(target.GetComponent<Collider>());
             targetTf = target.transform;
             targetRenderer = target.GetComponent<Renderer>();
+            ApplyTemplate(targetRenderer);
             targetRenderer.material.color = TargetColor;
             target.SetActive(false);
 
-            if (Object.FindFirstObjectByType<Light>() == null)
+            if (Object.FindAnyObjectByType<Light>() == null)
             {
                 var light = new GameObject("Sun").AddComponent<Light>();
                 light.type = LightType.Directional;
@@ -78,13 +85,20 @@ namespace SensFinder
             go.transform.position = pos;
             go.transform.localScale = scale;
             Object.Destroy(go.GetComponent<Collider>());
-            var mat = go.GetComponent<Renderer>().material;
+            var renderer = go.GetComponent<Renderer>();
+            ApplyTemplate(renderer);
+            var mat = renderer.material;
             mat.color = color;
             if (tex != null)
             {
                 mat.mainTexture = tex;
                 mat.mainTextureScale = new Vector2(tiles, tiles);
             }
+        }
+
+        static void ApplyTemplate(Renderer r)
+        {
+            if (template != null) r.sharedMaterial = new Material(template);
         }
 
         static Texture2D MakeGridTexture()

@@ -15,7 +15,7 @@ Nothing hooks into or reads either game. The trainer copies each game's rotation
 2. In Unity Hub, choose **Add > Add project from disk** and pick this folder. Unity generates `Library/`, `ProjectSettings/` and the `.meta` files on first open.
 3. If Unity asks to *enable the new input backends*, click **Yes** (Unity restarts). If it doesn't ask, set **Edit > Project Settings > Player > Active Input Handling** to *Input System Package (New)* or *Both*.
 4. Open any scene (the default `SampleScene` is fine) and press **Play**. The app builds the range itself through `Bootstrap.cs`.
-5. For the real thing, make a standalone build (**File > Build Profiles > Windows > Build**). Builds run uncapped with VSync off, which gives lower input latency than Play mode in the editor.
+5. For the real thing, choose **SensFinder > Build Windows** from the menu bar. That writes `Build/SensFinder/SensFinder.exe`, a full-screen game at your native resolution that runs uncapped with VSync off. Its input latency is lower than Play mode in the editor. The script is `Assets/Editor/SensFinderBuild.cs`, and its header comment shows how to run the same build from the command line.
 
 ## How a session works
 
@@ -37,7 +37,7 @@ Nothing hooks into or reads either game. The trainer copies each game's rotation
    - plain-language diagnostics, for example "you overshoot long flicks but undershoot small ones", or a left vs right difference
    - a CSV export of every trial
 
-Results and history live in Unity's `persistentDataPath`, which defaults to `%USERPROFILE%\AppData\LocalLow\DefaultCompany\sens-finder\`. Changing the company or product name in Player settings changes that path.
+Results and history live in Unity's `persistentDataPath`, which is `%USERPROFILE%\AppData\LocalLow\DefaultCompany\SensFinder\` once the build script has set the product name. Changing the company or product name in Player settings changes that path.
 
 Controls: **Space** starts a drill, **Esc** stops and restarts the current drill, **R** resets the counters on the calibration screen.
 

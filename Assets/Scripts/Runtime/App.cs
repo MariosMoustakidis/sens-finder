@@ -195,7 +195,7 @@ namespace SensFinder
         {
             inBracket = false;
             double cm = tuner.CurrentCm360;
-            SetupQueue(cm, DrillPlans.BiasRound(cm, seeds.Next(), length), "A" + (tuner.BiasHistory.Count + 1));
+            SetupQueue(cm, DrillPlans.BiasRound(cm, seeds.Next(), length, CurrentSpawnArea()), "A" + (tuner.BiasHistory.Count + 1));
         }
 
         void StartBracketRound()
@@ -211,8 +211,16 @@ namespace SensFinder
         void StartBlock()
         {
             var c = candidates[blockOrder[blockIdx]];
-            SetupQueue(c.Cm360, DrillPlans.Block(c.Cm360, seeds.Next(), length),
+            SetupQueue(c.Cm360, DrillPlans.Block(c.Cm360, seeds.Next(), length, CurrentSpawnArea()),
                 "B" + (tuner.BracketHistory.Count + 1) + "." + (blockIdx + 1));
+        }
+
+        /// <summary>Play area sized to what the camera actually shows at the current window aspect.</summary>
+        SpawnArea CurrentSpawnArea()
+        {
+            double v = cam.fieldOfView;
+            double hfov = SensMath.HorizontalFovFromVertical(v, cam.aspect);
+            return SpawnArea.ForView(hfov, v);
         }
 
         void SetupQueue(double cm360, List<System.Func<DrillBase>> drills, string label)
@@ -237,7 +245,7 @@ namespace SensFinder
             {
                 if (hit) sound.PlayHit();
             };
-            look.ResetPitch();
+            look.ResetView();
             drill.Begin(Time.realtimeSinceStartupAsDouble);
             view = View.Running;
             SetCursorLocked(true);
@@ -370,7 +378,7 @@ namespace SensFinder
 
         void DrawSetup(float w, float h)
         {
-            Panel(w, h, 900, 900);
+            Panel(w, h, 900, 1010);
             GUILayout.Label("SensFinder", titleStyle);
             GUILayout.Label("Finds your sensitivity for CS2 and Valorant by watching how you miss. Everything happens in this trainer; nothing touches the games.", textStyle);
             GUILayout.Space(16);
@@ -416,6 +424,31 @@ namespace SensFinder
             GUILayout.Label("Session length", headStyle);
             int len = GUILayout.Toolbar(settings.Quick ? 0 : 1, new[] { "Quick (~12 min)", "Standard (~25 min)" }, buttonStyle, GUILayout.Height(40));
             settings.Quick = len == 0;
+
+            GUILayout.Space(8);
+            GUILayout.Label("Crosshair", headStyle);
+            GUILayout.BeginHorizontal();
+            int style = GUILayout.Toolbar(Mathf.Clamp(settings.CrosshairStyle, 0, 1), new[] { "Cross", "Dot" }, buttonStyle,
+                GUILayout.Height(40), GUILayout.Width(260));
+            float dot = settings.DotSize;
+            if (style == 1)
+            {
+                GUILayout.Space(20);
+                GUILayout.Label(string.Format(CultureInfo.InvariantCulture, "Size {0:0}px", dot), smallStyle, GUILayout.Width(90), GUILayout.Height(40));
+                dot = Mathf.Round(GUILayout.HorizontalSlider(dot, 2f, 12f, GUILayout.Width(200), GUILayout.Height(40)));
+            }
+            GUILayout.Space(30);
+            var preview = GUILayoutUtility.GetRect(60, 40, GUILayout.Width(60), GUILayout.Height(40));
+            Fill(preview, new Color(0.32f, 0.34f, 0.38f));
+            DrawCrosshairAt(preview.center.x, preview.center.y, style, dot);
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+            if (style != settings.CrosshairStyle || !Mathf.Approximately(dot, settings.DotSize))
+            {
+                settings.CrosshairStyle = style;
+                settings.DotSize = dot;
+                Storage.SaveSettings(settings);
+            }
 
             if (setupError != null) GUILayout.Label(setupError, WarnStyle());
 
@@ -724,13 +757,56 @@ namespace SensFinder
 
         void DrawCrosshair(float w, float h)
         {
-            float cx = w / 2f, cy = h / 2f;
-            var c = new Color(0.3f, 1f, 0.4f);
+            DrawCrosshairAt(w / 2f, h / 2f, settings.CrosshairStyle, settings.DotSize);
+        }
+
+        static readonly Color CrosshairColor = new Color(0.3f, 1f, 0.4f);
+        Texture2D dotTexture;
+
+        void DrawCrosshairAt(float cx, float cy, int style, float dotSize)
+        {
+            if (style == 1)
+            {
+                if (dotTexture == null) dotTexture = MakeDotTexture();
+                float outline = dotSize + 2f;
+                DrawTinted(new Rect(cx - outline / 2, cy - outline / 2, outline, outline), dotTexture, new Color(0, 0, 0, 0.7f));
+                DrawTinted(new Rect(cx - dotSize / 2, cy - dotSize / 2, dotSize, dotSize), dotTexture, CrosshairColor);
+                return;
+            }
             const float gap = 4, len = 9, th = 2;
-            Fill(new Rect(cx - th / 2, cy - gap - len, th, len), c);
-            Fill(new Rect(cx - th / 2, cy + gap, th, len), c);
-            Fill(new Rect(cx - gap - len, cy - th / 2, len, th), c);
-            Fill(new Rect(cx + gap, cy - th / 2, len, th), c);
+            Fill(new Rect(cx - th / 2, cy - gap - len, th, len), CrosshairColor);
+            Fill(new Rect(cx - th / 2, cy + gap, th, len), CrosshairColor);
+            Fill(new Rect(cx - gap - len, cy - th / 2, len, th), CrosshairColor);
+            Fill(new Rect(cx + gap, cy - th / 2, len, th), CrosshairColor);
+        }
+
+        static void DrawTinted(Rect r, Texture tex, Color c)
+        {
+            var old = GUI.color;
+            GUI.color = c;
+            GUI.DrawTexture(r, tex);
+            GUI.color = old;
+        }
+
+        /// <summary>White anti-aliased disc; tinted when drawn.</summary>
+        static Texture2D MakeDotTexture()
+        {
+            const int size = 64;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            var px = new Color32[size * size];
+            float r = size / 2f;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float d = Mathf.Sqrt((x + 0.5f - r) * (x + 0.5f - r) + (y + 0.5f - r) * (y + 0.5f - r));
+                    byte a = (byte)(Mathf.Clamp01(r - d) * 255);
+                    px[y * size + x] = new Color32(255, 255, 255, a);
+                }
+            tex.SetPixels32(px);
+            tex.Apply();
+            tex.filterMode = FilterMode.Bilinear;
+            tex.wrapMode = TextureWrapMode.Clamp;
+            return tex;
         }
 
         static void Fill(Rect r, Color c)
